@@ -3,7 +3,11 @@ FROM nvidia/cuda:12.8.0-runtime-ubuntu24.04
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/workspace/hf_cache \
-    PATH="/opt/tela:${PATH}" \
+    TELA_MODELS=/workspace/tela_models \
+    COMFYUI_MODELS=/workspace/runpod-slim/ComfyUI/models \
+    TELA_OUTPUT_DIR=/workspace/outputs \
+    PATH="/opt/tela/bin:${PATH}" \
+    LD_LIBRARY_PATH="/opt/tela/lib:${LD_LIBRARY_PATH}" \
     GRADIO_SERVER_NAME=0.0.0.0 \
     GRADIO_SERVER_PORT=7860
 
@@ -20,9 +24,14 @@ WORKDIR /opt/tela
 RUN curl -L https://github.com/sfumato-ai/tela/releases/latest/download/tela-linux-x86_64.tar.gz -o tela.tar.gz \
     && tar -xzf tela.tar.gz \
     && rm tela.tar.gz \
-    && chmod +x /opt/tela/*
+    && chmod +x /opt/tela/bin/*
 
 COPY app.py /opt/tela/app.py
+
+WORKDIR /workspace
+EXPOSE 7860 8765
+
+CMD ["python3", "/opt/tela/app.py"]
 
 WORKDIR /workspace
 EXPOSE 7860
