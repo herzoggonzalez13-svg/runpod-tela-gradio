@@ -4,7 +4,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     HF_HOME=/workspace/hf_cache \
     TELA_MODELS=/workspace/tela_models \
-    COMFYUI_MODELS=/workspace/runpod-slim/ComfyUI/models \
     TELA_OUTPUT_DIR=/workspace/outputs \
     PATH="/opt/tela/bin:${PATH}" \
     LD_LIBRARY_PATH="/opt/tela/lib:${LD_LIBRARY_PATH}" \
@@ -31,9 +30,4 @@ COPY app.py /opt/tela/app.py
 WORKDIR /workspace
 EXPOSE 7860 8765
 
-CMD ["python3", "/opt/tela/app.py"]
-
-WORKDIR /workspace
-EXPOSE 7860
-
-CMD ["python3", "/opt/tela/app.py"]
+CMD ["bash", "-c", "mkdir -p /workspace/tela_models /workspace/outputs && if [ -z \"$(ls -A /workspace/tela_models 2>/dev/null)\" ]; then echo '>>> Descargando MiniMax-H3-INT4 (~12 GB)...'; huggingface-cli download sfumato-ai/MiniMax-H3-INT4 --local-dir /workspace/tela_models/MiniMax-H3-INT4; fi && exec python3 /opt/tela/app.py"]
