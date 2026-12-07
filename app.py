@@ -4,29 +4,32 @@ import time
 import gradio as gr
 
 os.makedirs("/workspace/outputs", exist_ok=True)
+os.makedirs("/workspace/tela_models", exist_ok=True)
 
-def get_tela_help():
-    try:
-        res = subprocess.run(["tela", "--help"], capture_output=True, text=True)
-        return res.stdout or res.stderr
-    except Exception as e:
-        return f"Error leyendo ayuda de tela: {e}"
+def run_diag():
+    res = subprocess.run(["tela", "doctor"], capture_output=True, text=True)
+    help_res = subprocess.run(["tela", "--help"], capture_output=True, text=True)
+    return f"=== TELA DOCTOR ===\n{res.stdout}\n{res.stderr}\n\n=== TELA HELP ===\n{help_res.stdout}"
 
-def generate_video(prompt, ref_image, steps, width, height, extra_flags):
+def generate_video(prompt, ref_image, preset, steps, width, height, frames, ref_tokens, extra_flags):
     if not prompt.strip():
         return None, "Escribe un prompt primero."
 
     out_path = f"/workspace/outputs/tela_{int(time.time())}.mp4"
     cmd = [
-        "tela",
+        "tela", "render",
         "--prompt", prompt,
         "--steps", str(int(steps)),
         "--width", str(int(width)),
         "--height", str(int(height)),
-        "--output", out_path,
+        "--frames", str(int(frames)),
+        "--ref-tokens", ref_tokens,
+        "-o", out_path,
     ]
+    if preset and preset != "ninguno":
+        cmd.extend(["--preset", preset])
     if ref_image:
-        cmd.extend(["--image", ref_image])
+        cmd.extend(["--ref", ref_image])
     if extra_flags.strip():
         cmd.extend(extra_flags.strip().split())
 
@@ -38,30 +41,42 @@ def generate_video(prompt, ref_image, steps, width, height, extra_flags):
     return None, logs
 
 with gr.Blocks(title="Tela Web UI") as demo:
-    gr.Markdown("## Tela — Generación MiniMax-H3 en Web")
+    gr.Markdown("## Tela — MiniMax-H3 / CodecOPSD en Web")
     with gr.Row():
         with gr.Column():
             prompt = gr.Textbox(label="Prompt", lines=4, placeholder="Describe la escena...")
-            ref_image = gr.Image(label="Imagen de referencia (opcional)", type="filepath")
+            ref_image = gr.Image(label="Imagen de referencia (--ref, opcional)", type="filepath")
+            with gr.Row():
+                preset = gr.Dropdown(
+                    label="Preset oficial",
+                    choices=["ninguno", "default", "anyflow2-t2va", "anyflow2-ref2va", "viggle-remake"],
+                    value="default"
+                )
+                ref_tokens = gr.Dropdown(
+                    label="Poda de tokens (--ref-tokens)",
+                    choices=["auto", "codec", "full", "drop"],
+                    value="codec"
+                )
             with gr.Row():
                 steps = gr.Number(label="Pasos", value=8, precision=0)
+                frames = gr.Number(label="Frames", value=121, precision=0)
                 width = gr.Number(label="Ancho", value=832, precision=0)
                 height = gr.Number(label="Alto", value=480, precision=0)
             extra_flags = gr.Textbox(
-                label="Flags adicionales de tela (ej: --ref-tokens codec --quant int4)",
+                label="Flags extra (ej: --quant dit:int8 --vram-budget 20gb --audio generate)",
                 value=""
             )
             btn = gr.Button("Generar Video", variant="primary")
         with gr.Column():
             video_out = gr.Video(label="Resultado (.mp4)")
-            logs_out = gr.Textbox(label="Salida de consola", lines=12)
+            logs_out = gr.Textbox(label="Salida de consola", lines=14)
 
-    with gr.Accordion("Ver flags disponibles de tela (--help)", open=False):
-        gr.Code(value=get_tela_help(), language="shell")
+    with gr.Accordion("Diagnóstico del sistema (tela doctor) y ayuda completa", open=False):
+        gr.Code(value=run_diag(), language="shell")
 
     btn.click(
         fn=generate_video,
-        inputs=[prompt, ref_image, steps, width, height, extra_flags],
+        inputs=[prompt, ref_image, preset, steps, width, height, frames, ref_tokens, extra_flags],
         outputs=[video_out, logs_out]
     )
 
