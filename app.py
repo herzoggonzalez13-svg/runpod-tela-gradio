@@ -11,7 +11,7 @@ def run_diag():
     help_res = subprocess.run(["tela", "--help"], capture_output=True, text=True)
     return f"=== TELA DOCTOR ===\n{res.stdout}\n{res.stderr}\n\n=== TELA HELP ===\n{help_res.stdout}"
 
-def generate_video(prompt, ref_image, preset, steps, width, height, frames, ref_tokens, extra_flags):
+def generate_video(prompt, ref_images, preset, steps, width, height, frames, ref_tokens, extra_flags):
     if not prompt.strip():
         return None, "Escribe un prompt primero."
 
@@ -28,8 +28,14 @@ def generate_video(prompt, ref_image, preset, steps, width, height, frames, ref_
     ]
     if preset and preset != "ninguno":
         cmd.extend(["--preset", preset])
-    if ref_image:
-        cmd.extend(["--ref", ref_image])
+
+    # Agrega cada imagen subida en la galería como un argumento --ref independiente
+    if ref_images:
+        for item in ref_images:
+            img_path = item[0] if isinstance(item, (list, tuple)) else item
+            if img_path:
+                cmd.extend(["--ref", img_path])
+
     if extra_flags.strip():
         cmd.extend(extra_flags.strip().split())
 
@@ -41,11 +47,16 @@ def generate_video(prompt, ref_image, preset, steps, width, height, frames, ref_
     return None, logs
 
 with gr.Blocks(title="Tela Web UI") as demo:
-    gr.Markdown("## Tela — MiniMax-H3 / CodecOPSD en Web")
+    gr.Markdown("## Tela — MiniMax-H3 / CodecOPSD en Web (Multi-Referencia)")
     with gr.Row():
         with gr.Column():
             prompt = gr.Textbox(label="Prompt", lines=4, placeholder="Describe la escena...")
-            ref_image = gr.Image(label="Imagen de referencia (--ref, opcional)", type="filepath")
+            ref_images = gr.Gallery(
+                label="Imágenes de referencia (--ref, puedes subir varias a la vez)",
+                type="filepath",
+                columns=3,
+                height="auto"
+            )
             with gr.Row():
                 preset = gr.Dropdown(
                     label="Preset oficial",
@@ -63,7 +74,7 @@ with gr.Blocks(title="Tela Web UI") as demo:
                 width = gr.Number(label="Ancho", value=832, precision=0)
                 height = gr.Number(label="Alto", value=480, precision=0)
             extra_flags = gr.Textbox(
-                label="Flags extra (ej: --quant dit:int8 --vram-budget 20gb --audio generate)",
+                label="Flags extra (ej: --vram-budget 20gb --audio generate)",
                 value=""
             )
             btn = gr.Button("Generar Video", variant="primary")
@@ -76,7 +87,7 @@ with gr.Blocks(title="Tela Web UI") as demo:
 
     btn.click(
         fn=generate_video,
-        inputs=[prompt, ref_image, preset, steps, width, height, frames, ref_tokens, extra_flags],
+        inputs=[prompt, ref_images, preset, steps, width, height, frames, ref_tokens, extra_flags],
         outputs=[video_out, logs_out]
     )
 
