@@ -1,4 +1,4 @@
-FROM ghcr.io/nightfall93/runpod-comfyui-minimax-h3:latest
+FROM ghcr.io/nightfall93/runpod-comfyui-minimax-h3:cuda13-ada
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
