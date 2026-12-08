@@ -1,94 +1,169 @@
 import os
 import subprocess
 import time
+import glob
 import gradio as gr
 
-os.makedirs("/workspace/outputs", exist_ok=True)
-os.makedirs("/workspace/tela_models", exist_ok=True)
+TELA_MODELS = os.environ.get("TELA_MODELS", "/workspace/tela_models")
+TELA_OUTPUT_DIR = os.environ.get("TELA_OUTPUT_DIR", "/workspace/outputs")
+os.makedirs(TELA_OUTPUT_DIR, exist_ok=True)
+
 
 def run_diag():
-    res = subprocess.run(["tela", "doctor"], capture_output=True, text=True)
-    help_res = subprocess.run(["tela", "--help"], capture_output=True, text=True)
-    return f"=== TELA DOCTOR ===\n{res.stdout}\n{res.stderr}\n\n=== TELA HELP ===\n{help_res.stdout}"
+    try:
+        doc = subprocess.run(["tela", "doctor"], capture_output=True, text=True)
+        hlp = subprocess.run(["tela", "--help"], capture_output=True, text=True)
+        return f"--- TELA DOCTOR ---\n{doc.stdout}{doc.stderr}\n\n--- TELA HELP ---\n{hlp.stdout}{hlp.stderr}"
+    except Exception as e:
+        return f"Error ejecutando tela: {e}"
 
-def generate_video(prompt, ref_images, preset, steps, width, height, frames, ref_tokens, extra_flags):
-    if not prompt.strip():
-        return None, "Escribe un prompt primero."
 
-    out_path = f"/workspace/outputs/tela_{int(time.time())}.mp4"
+def generate_video(
+    prompt,
+    ref1,
+    ref2,
+    ref3,
+    ref4,
+    width,
+    height,
+    frames,
+    steps,
+    cfg,
+    seed,
+    ref_tokens,
+    extra_flags,
+):
+    if not prompt or not prompt.strip():
+        return None, "Error: Escribe un prompt antes de generar."
+
+    ts = int(time.time())
+    out_path = os.path.join(TELA_OUTPUT_DIR, f"tela_{ts}.mp4")
+
     cmd = [
-        "tela", "render",
-        "--prompt", prompt,
-        "--steps", str(int(steps)),
-        "--width", str(int(width)),
-        "--height", str(int(height)),
-        "--frames", str(int(frames)),
-        "--ref-tokens", ref_tokens,
-        "-o", out_path,
+        "tela",
+        "render",
+        "--prompt",
+        prompt.strip(),
+        "--checkpoint",
+        "minimax-h3-ref2va-int4.safetensors",
+        "--width",
+        str(int(width)),
+        "--height",
+        str(int(height)),
+        "--frames",
+        str(int(frames)),
+        "--steps",
+        str(int(steps)),
+        "--cfg",
+        str(float(cfg)),
+        "--ref-tokens",
+        ref_tokens,
+        "--vae-int8",
+        "off",
+        "-o",
+        out_path,
     ]
-    if preset and preset != "ninguno":
-        cmd.extend(["--preset", preset])
 
-    # Agrega cada imagen subida en la galería como un argumento --ref independiente
-    if ref_images:
-        for item in ref_images:
-            img_path = item[0] if isinstance(item, (list, tuple)) else item
-            if img_path:
-                cmd.extend(["--ref", img_path])
+    if int(seed) >= 0:
+        cmd.extend(["--seed", str(int(seed))])
 
-    if extra_flags.strip():
+    # Añadir múltiples imágenes de referencia en orden (<picture 1>, <picture 2>, etc.)
+    for ref_img in [ref1, ref2, ref3, ref4]:
+        if ref_img:
+            cmd.extend(["--ref", ref_img])
+
+    # Si se activa poda codec, cargar automáticamente el LoRA de CodecOPSD si existe
+    if ref_tokens == "codec":
+        lora_path = os.path.join(TELA_MODELS, "loras", "codecopsd_minimax_h3_ref2va.safetensors")
+        if os.path.exists(lora_path):
+            cmd.extend(["--lora", "codecopsd_minimax_h3_ref2va.safetensors:1.0:ref"])
+
+    if extra_flags and extra_flags.strip():
         cmd.extend(extra_flags.strip().split())
 
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    logs = f"$ {' '.join(cmd)}\n\n{proc.stdout}\n{proc.stderr}"
+    cmd_str = "$ " + " ".join(cmd)
+    logs = [cmd_str, ""]
 
-    if proc.returncode == 0 and os.path.exists(out_path):
-        return out_path, logs
-    return None, logs
-
-with gr.Blocks(title="Tela Web UI") as demo:
-    gr.Markdown("## Tela — MiniMax-H3 / CodecOPSD en Web (Multi-Referencia)")
-    with gr.Row():
-        with gr.Column():
-            prompt = gr.Textbox(label="Prompt", lines=4, placeholder="Describe la escena...")
-            ref_images = gr.Gallery(
-                label="Imágenes de referencia (--ref, puedes subir varias a la vez)",
-                type="filepath",
-                columns=3,
-                height="auto"
-            )
-            with gr.Row():
-                preset = gr.Dropdown(
-                    label="Preset oficial",
-                    choices=["ninguno", "default", "anyflow2-t2va", "anyflow2-ref2va", "viggle-remake"],
-                    value="default"
-                )
-                ref_tokens = gr.Dropdown(
-                    label="Poda de tokens (--ref-tokens)",
-                    choices=["auto", "codec", "full", "drop"],
-                    value="codec"
-                )
-            with gr.Row():
-                steps = gr.Number(label="Pasos", value=8, precision=0)
-                frames = gr.Number(label="Frames", value=121, precision=0)
-                width = gr.Number(label="Ancho", value=832, precision=0)
-                height = gr.Number(label="Alto", value=480, precision=0)
-            extra_flags = gr.Textbox(
-                label="Flags extra (ej: --vram-budget 20gb --audio generate)",
-                value=""
-            )
-            btn = gr.Button("Generar Video", variant="primary")
-        with gr.Column():
-            video_out = gr.Video(label="Resultado (.mp4)")
-            logs_out = gr.Textbox(label="Salida de consola", lines=14)
-
-    with gr.Accordion("Diagnóstico del sistema (tela doctor) y ayuda completa", open=False):
-        gr.Code(value=run_diag(), language="shell")
-
-    btn.click(
-        fn=generate_video,
-        inputs=[prompt, ref_images, preset, steps, width, height, frames, ref_tokens, extra_flags],
-        outputs=[video_out, logs_out]
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
     )
 
-demo.launch(share=True)
+    for line in proc.stdout:
+        logs.append(line.rstrip())
+
+    proc.wait()
+
+    if proc.returncode == 0 and os.path.exists(out_path):
+        return out_path, "\n".join(logs)
+
+    # Buscar el último mp4 creado si tela autonombro la salida
+    mp4s = sorted(glob.glob(os.path.join(TELA_OUTPUT_DIR, "*.mp4")), key=os.path.getmtime)
+    if proc.returncode == 0 and mp4s:
+        return mp4s[-1], "\n".join(logs)
+
+    return None, "\n".join(logs)
+
+
+with gr.Blocks(title="Tela Web UI - MiniMax-H3") as demo:
+    gr.Markdown("## Tela Web UI — MiniMax-H3 INT4 (Multi-Referencia)")
+
+    with gr.Row():
+        with gr.Column(scale=1):
+            prompt = gr.Textbox(
+                label="Prompt (usa <picture 1>, <picture 2>, <picture 3>, <picture 4>)",
+                lines=3,
+                placeholder="Ej: <picture 1> caminando junto a <picture 2> en la playa al atardecer...",
+            )
+
+            with gr.Row():
+                ref1 = gr.Image(label="Referencia 1 (<picture 1>)", type="filepath", height=160)
+                ref2 = gr.Image(label="Referencia 2 (<picture 2>)", type="filepath", height=160)
+            with gr.Row():
+                ref3 = gr.Image(label="Referencia 3 (<picture 3>)", type="filepath", height=160)
+                ref4 = gr.Image(label="Referencia 4 (<picture 4>)", type="filepath", height=160)
+
+            with gr.Row():
+                width = gr.Number(label="Ancho", value=832, precision=0)
+                height = gr.Number(label="Alto", value=480, precision=0)
+                frames = gr.Number(label="Frames (24 fps)", value=73, precision=0)
+
+            with gr.Row():
+                steps = gr.Slider(label="Steps", minimum=4, maximum=40, step=1, value=20)
+                cfg = gr.Slider(label="CFG", minimum=1.0, maximum=10.0, step=0.5, value=3.5)
+                seed = gr.Number(label="Seed (-1 = aleatorio)", value=-1, precision=0)
+
+            with gr.Row():
+                ref_tokens = gr.Dropdown(
+                    label="Poda de tokens (--ref-tokens)",
+                    choices=["full", "codec", "drop"],
+                    value="full",
+                )
+                extra_flags = gr.Textbox(
+                    label="Extra flags (opcional)",
+                    placeholder="Ej: --sampler euler",
+                )
+
+            run_btn = gr.Button("Generar Video", variant="primary")
+
+        with gr.Column(scale=1):
+            video_out = gr.Video(label="Video Generado")
+            console_out = gr.Textbox(label="Salida de consola", lines=18, interactive=False)
+
+    with gr.Accordion("Diagnóstico del entorno (Tela Doctor & Help)", open=False):
+        gr.Code(value=run_diag(), language="bash")
+
+    run_btn.click(
+        fn=generate_video,
+        inputs=[prompt, ref1, ref2, ref3, ref4, width, height, frames, steps, cfg, seed, ref_tokens, extra_flags],
+        outputs=[video_out, console_out],
+    )
+
+if __name__ == "__main__":
+    demo.launch(
+        server_name=os.environ.get("GRADIO_SERVER_NAME", "0.0.0.0"),
+        server_port=int(os.environ.get("GRADIO_SERVER_PORT", "7860")),
+    )
