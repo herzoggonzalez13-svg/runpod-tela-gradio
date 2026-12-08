@@ -1,169 +1,130 @@
 import os
+import re
 import subprocess
 import time
-import glob
 import gradio as gr
 
-TELA_MODELS = os.environ.get("TELA_MODELS", "/workspace/tela_models")
-TELA_OUTPUT_DIR = os.environ.get("TELA_OUTPUT_DIR", "/workspace/outputs")
-os.makedirs(TELA_OUTPUT_DIR, exist_ok=True)
+MODELS_DIR = os.environ.get("TELA_MODELS", "/workspace/tela_models")
+OUTPUTS_DIR = "/workspace/outputs"
+DEFAULT_CKPT = os.path.join(MODELS_DIR, "dit", "minimax-h3-ref2va-int4.safetensors")
+DEFAULT_FLAGS = (
+    "--lora codecopsd_minimax_h3_ref2va.safetensors:1.0:ref "
+    "--quant attn=fp8 --quant attn-sparse=fp8 --ref-tokens codec --audio none"
+)
+
+os.makedirs(OUTPUTS_DIR, exist_ok=True)
 
 
-def run_diag():
-    try:
-        doc = subprocess.run(["tela", "doctor"], capture_output=True, text=True)
-        hlp = subprocess.run(["tela", "--help"], capture_output=True, text=True)
-        return f"--- TELA DOCTOR ---\n{doc.stdout}{doc.stderr}\n\n--- TELA HELP ---\n{hlp.stdout}{hlp.stderr}"
-    except Exception as e:
-        return f"Error ejecutando tela: {e}"
+def sanitize_filename(text: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", (text or "video").strip()).strip("_")
+    return (slug[:32] or "video") + f"_{int(time.time())}.mp4"
 
 
-def generate_video(
-    prompt,
-    ref1,
-    ref2,
-    ref3,
-    ref4,
-    width,
-    height,
-    frames,
-    steps,
-    cfg,
-    seed,
-    ref_tokens,
-    extra_flags,
+def render_video(
+    prompt: str,
+    ref_images: list | None,
+    width: int,
+    height: int,
+    frames: int,
+    steps: int,
+    cfg: float,
+    extra_flags: str,
+    checkpoint_path: str,
 ):
     if not prompt or not prompt.strip():
-        return None, "Error: Escribe un prompt antes de generar."
+        return None, None, "Error: escribe un prompt antes de generar."
 
-    ts = int(time.time())
-    out_path = os.path.join(TELA_OUTPUT_DIR, f"tela_{ts}.mp4")
+    ckpt = checkpoint_path.strip() if checkpoint_path and checkpoint_path.strip() else DEFAULT_CKPT
+    out_file = os.path.join(OUTPUTS_DIR, sanitize_filename(prompt))
 
     cmd = [
         "tela",
         "render",
-        "--prompt",
-        prompt.strip(),
+        "--models",
+        MODELS_DIR,
         "--checkpoint",
-        "minimax-h3-ref2va-int4.safetensors",
+        ckpt,
+        "--steps",
+        str(int(steps)),
+        "--cfg",
+        str(float(cfg)),
         "--width",
         str(int(width)),
         "--height",
         str(int(height)),
         "--frames",
         str(int(frames)),
-        "--steps",
-        str(int(steps)),
-        "--cfg",
-        str(float(cfg)),
-        "--ref-tokens",
-        ref_tokens,
-        "--vae-int8",
-        "off",
+        "--prompt",
+        prompt.strip(),
         "-o",
-        out_path,
+        out_file,
     ]
 
-    if int(seed) >= 0:
-        cmd.extend(["--seed", str(int(seed))])
-
-    # Añadir múltiples imágenes de referencia en orden (<picture 1>, <picture 2>, etc.)
-    for ref_img in [ref1, ref2, ref3, ref4]:
-        if ref_img:
-            cmd.extend(["--ref", ref_img])
-
-    # Si se activa poda codec, cargar automáticamente el LoRA de CodecOPSD si existe
-    if ref_tokens == "codec":
-        lora_path = os.path.join(TELA_MODELS, "loras", "codecopsd_minimax_h3_ref2va.safetensors")
-        if os.path.exists(lora_path):
-            cmd.extend(["--lora", "codecopsd_minimax_h3_ref2va.safetensors:1.0:ref"])
+    if ref_images:
+        for item in ref_images:
+            img_path = item[0] if isinstance(item, (list, tuple)) else item
+            if img_path and os.path.exists(img_path):
+                cmd.extend(["--ref", img_path])
 
     if extra_flags and extra_flags.strip():
         cmd.extend(extra_flags.strip().split())
 
-    cmd_str = "$ " + " ".join(cmd)
-    logs = [cmd_str, ""]
-
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        bufsize=1,
-    )
-
-    for line in proc.stdout:
-        logs.append(line.rstrip())
-
-    proc.wait()
-
-    if proc.returncode == 0 and os.path.exists(out_path):
-        return out_path, "\n".join(logs)
-
-    # Buscar el último mp4 creado si tela autonombro la salida
-    mp4s = sorted(glob.glob(os.path.join(TELA_OUTPUT_DIR, "*.mp4")), key=os.path.getmtime)
-    if proc.returncode == 0 and mp4s:
-        return mp4s[-1], "\n".join(logs)
-
-    return None, "\n".join(logs)
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        log_out = (proc.stdout or "") + ("\n--- STDERR ---\n" + proc.stderr if proc.stderr else "")
+        if proc.returncode != 0 or not os.path.exists(out_file):
+            return None, None, f"Error (código {proc.returncode}):\n{log_out[-3500:]}"
+        return out_file, out_file, f"Listo: {out_file}\n{log_out[-2000:]}"
+    except Exception as exc:
+        return None, None, f"Excepción al ejecutar tela render: {exc}"
 
 
-with gr.Blocks(title="Tela Web UI - MiniMax-H3") as demo:
-    gr.Markdown("## Tela Web UI — MiniMax-H3 INT4 (Multi-Referencia)")
-
+with gr.Blocks(title="Tela Video Runner") as demo:
+    gr.Markdown("### Tela Render — Perfil rápido estable")
     with gr.Row():
-        with gr.Column(scale=1):
-            prompt = gr.Textbox(
-                label="Prompt (usa <picture 1>, <picture 2>, <picture 3>, <picture 4>)",
-                lines=3,
-                placeholder="Ej: <picture 1> caminando junto a <picture 2> en la playa al atardecer...",
+        with gr.Column():
+            prompt_in = gr.Textbox(label="Prompt", lines=3, placeholder="Describe la escena...")
+            refs_in = gr.File(
+                label="Imágenes de referencia (opcional, una o varias)",
+                file_count="multiple",
+                type="filepath",
             )
-
             with gr.Row():
-                ref1 = gr.Image(label="Referencia 1 (<picture 1>)", type="filepath", height=160)
-                ref2 = gr.Image(label="Referencia 2 (<picture 2>)", type="filepath", height=160)
+                width_in = gr.Number(label="Ancho", value=832, precision=0)
+                height_in = gr.Number(label="Alto", value=480, precision=0)
+                frames_in = gr.Number(label="Cuadros", value=25, precision=0)
             with gr.Row():
-                ref3 = gr.Image(label="Referencia 3 (<picture 3>)", type="filepath", height=160)
-                ref4 = gr.Image(label="Referencia 4 (<picture 4>)", type="filepath", height=160)
-
-            with gr.Row():
-                width = gr.Number(label="Ancho", value=832, precision=0)
-                height = gr.Number(label="Alto", value=480, precision=0)
-                frames = gr.Number(label="Frames (24 fps)", value=73, precision=0)
-
-            with gr.Row():
-                steps = gr.Slider(label="Steps", minimum=4, maximum=40, step=1, value=20)
-                cfg = gr.Slider(label="CFG", minimum=1.0, maximum=10.0, step=0.5, value=3.5)
-                seed = gr.Number(label="Seed (-1 = aleatorio)", value=-1, precision=0)
-
-            with gr.Row():
-                ref_tokens = gr.Dropdown(
-                    label="Poda de tokens (--ref-tokens)",
-                    choices=["full", "codec", "drop"],
-                    value="full",
-                )
-                extra_flags = gr.Textbox(
-                    label="Extra flags (opcional)",
-                    placeholder="Ej: --sampler euler",
-                )
-
+                steps_in = gr.Slider(label="Pasos", minimum=1, maximum=30, step=1, value=5)
+                cfg_in = gr.Number(label="CFG", value=1.0)
+            ckpt_in = gr.Textbox(label="Checkpoint", value=DEFAULT_CKPT)
+            flags_in = gr.Textbox(label="Extra flags", value=DEFAULT_FLAGS)
             run_btn = gr.Button("Generar Video", variant="primary")
 
-        with gr.Column(scale=1):
-            video_out = gr.Video(label="Video Generado")
-            console_out = gr.Textbox(label="Salida de consola", lines=18, interactive=False)
-
-    with gr.Accordion("Diagnóstico del entorno (Tela Doctor & Help)", open=False):
-        gr.Code(value=run_diag(), language="shell")
+        with gr.Column():
+            video_out = gr.Video(label="Vista previa")
+            file_out = gr.File(label="Descargar MP4")
+            status_out = gr.Textbox(label="Estado / Log", lines=12)
 
     run_btn.click(
-        fn=generate_video,
-        inputs=[prompt, ref1, ref2, ref3, ref4, width, height, frames, steps, cfg, seed, ref_tokens, extra_flags],
-        outputs=[video_out, console_out],
+        fn=render_video,
+        inputs=[
+            prompt_in,
+            refs_in,
+            width_in,
+            height_in,
+            frames_in,
+            steps_in,
+            cfg_in,
+            flags_in,
+            ckpt_in,
+        ],
+        outputs=[video_out, file_out, status_out],
     )
 
 if __name__ == "__main__":
-    demo.launch(
-        server_name=os.environ.get("GRADIO_SERVER_NAME", "0.0.0.0"),
-        server_port=int(os.environ.get("GRADIO_SERVER_PORT", "7860")),
-    )
+    demo.launch(server_name="0.0.0.0", server_port=7860)
