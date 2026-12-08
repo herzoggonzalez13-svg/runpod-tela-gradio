@@ -154,7 +154,7 @@ with gr.Blocks(title="Tela Web UI - MiniMax-H3") as demo:
             console_out = gr.Textbox(label="Salida de consola", lines=18, interactive=False)
 
     with gr.Accordion("Diagnóstico del entorno (Tela Doctor & Help)", open=False):
-        gr.Code(value=run_diag(), language="bash")
+        gr.Code(value=run_diag(), language="shell")
 
     run_btn.click(
         fn=generate_video,
